@@ -21,12 +21,18 @@ python3 -m http.server 8766 --directory web
 
 ブラウザで http://localhost:8766 を開きます。
 
-## 公開する（無料）
+## 公開先
 
-このフォルダの中身を、無料の静的ホスティングに置きます。
+https://yugoimao.github.io/karadalog/ （GitHub Pages、リポジトリ yugoimao/karadalog）
 
-- GitHub Pages：公開リポジトリに `web` の中身を入れ、Settings → Pages で公開
-- Netlify Drop：app.netlify.com/drop に `web` フォルダをドラッグ（無料アカウントで残る）
+家族には、このURLを Safari（Androidは Chrome）で開いて「ホーム画面に追加」してもらいます。
 
-公開したURLを家族に送り、Safari（Androidは Chrome）で開いて「ホーム画面に追加」してもらいます。
-更新するときは、同じ場所にファイルを上書きするだけです。家族側は次に開いたときに新しくなります。
+## 更新のしかた
+
+ファイルを直したら、このフォルダで次を実行します（1〜2分で反映されます）。
+
+```bash
+git add -A && git commit -m "更新" && git push
+```
+
+家族側は次に開いたときに新しくなります。記録はスマホの中にあるので、更新しても消えません。
