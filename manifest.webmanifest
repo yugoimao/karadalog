@@ -1,6 +1,6 @@
 {
-  "name": "カラダログ",
-  "short_name": "カラダログ",
+  "name": "あすカラ",
+  "short_name": "あすカラ",
   "description": "体重・食事・筋トレを記録して、毎日の点数と明日やることを出すアプリ",
   "lang": "ja",
   "start_url": "./",
@@ -11,6 +11,6 @@
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

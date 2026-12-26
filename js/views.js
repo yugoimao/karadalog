@@ -621,7 +621,7 @@ export function settingsView() {
     <div class="card">
       <button class="btn danger wide" data-act="resetAll">すべての記録を消す</button>
     </div>
-    <p class="tiny muted center">カラダログ Web版</p>`;
+    <p class="tiny muted center">あすカラ Web版</p>`;
 }
 
 // ---------------------------------------------------------------- 最初の設定
@@ -631,7 +631,7 @@ export function setupView(draft) {
   return `
     <div class="setup">
       <img src="icons/icon-192.png" class="setup-icon" alt="">
-      <h1>カラダログへようこそ</h1>
+      <h1>あすカラへようこそ</h1>
       <p class="muted">体重・食事・筋トレを記録して、毎日の点数と「明日やること」を出すアプリです。最初に、あなたのことを教えてください。</p>
       <div class="card form-grid">
         <label class="field"><span>身長</span><span class="input-unit"><input type="number" inputmode="decimal" step="0.1" data-input="setup" data-key="heightCm" value="${d.heightCm ?? ''}" placeholder="160"><i>cm</i></span></label>

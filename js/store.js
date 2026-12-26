@@ -83,7 +83,7 @@ export function exportJSON() {
 }
 export function importJSON(text) {
   const data = JSON.parse(text);
-  if (!data || data.version !== 1 || !Array.isArray(data.foods)) throw new Error('カラダログのバックアップではありません');
+  if (!data || data.version !== 1 || !Array.isArray(data.foods)) throw new Error('あすカラのバックアップではありません');
   const fresh = { ...emptyData(), ...data };
   for (const key of Object.keys(db)) delete db[key];
   Object.assign(db, fresh);
