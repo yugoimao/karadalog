@@ -1,7 +1,7 @@
 // 4つのタブと最初の設定画面
 import { db, foodsOn, workoutsOn, metricsOn } from './store.js';
 import {
-  today, addDays, weekStart, weekdayLabel, dayOfMonth, longDayLabel, dayLabel, esc, int, num, signed, sumN,
+  today, addDays, daysBetween, weekStart, weekdayLabel, dayOfMonth, longDayLabel, dayLabel, esc, int, num, signed, sumN,
 } from './util.js';
 import {
   evaluate, intakeChecks, scoreColor, adviceFor, remainingFor, series, average, weeklyChange, latestBefore,
@@ -251,7 +251,7 @@ export function logView() {
         <div class="meal-head">
           <span class="meal-title">${meal.icon} ${meal.label}</span>
           <span class="meal-kcal">${items.length ? int(sub.kcal) + 'kcal' : ''}</span>
-          ${items.length >= 2 ? `<button class="link small" data-act="groupMeal" data-meal="${meal.id}">まとめる</button>` : ''}
+          ${items.length >= 1 ? `<button class="link small" data-act="groupMeal" data-meal="${meal.id}">まとめる</button>` : ''}
           <button class="btn small" data-act="addFood" data-meal="${meal.id}">＋ 追加</button>
         </div>
         ${rows}
@@ -283,56 +283,212 @@ export function logView() {
 
 // ---------------------------------------------------------------- 振り返り
 
-function lineChart(points, { avgLine = null, unit = '', digits = 1, height = 150 } = {}) {
-  if (points.length < 2) return '<p class="muted small">2日分以上入れるとグラフが出ます。</p>';
-  const W = 340;
-  const H = height;
-  const pad = { l: 34, r: 8, t: 10, b: 20 };
-  const all = points.map((p) => p.value).concat(avgLine ? avgLine.map((p) => p.value) : []);
-  let min = Math.min(...all);
-  let max = Math.max(...all);
-  if (max - min < 1) {
-    min -= 0.5;
-    max += 0.5;
+// ---------------------------------------------------------------- 振り返りのグラフ
+
+export const TREND_METRICS = [
+  { id: 'weight', label: '体重', unit: 'kg', digits: 1, kind: 'line' },
+  { id: 'bodyFat', label: '体脂肪率', unit: '%', digits: 1, kind: 'line' },
+  { id: 'lean', label: '除脂肪量', unit: 'kg', digits: 1, kind: 'line' },
+  { id: 'steps', label: '歩数', unit: '歩', digits: 0, kind: 'bar' },
+  { id: 'sleep', label: '睡眠', unit: '時間', digits: 1, kind: 'bar' },
+  { id: 'score', label: '点数', unit: '点', digits: 0, kind: 'bar' },
+  { id: 'kcal', label: 'カロリー', unit: 'kcal', digits: 0, kind: 'bar' },
+  { id: 'protein', label: 'たんぱく質', unit: 'g', digits: 0, kind: 'bar' },
+];
+export const TREND_RANGES = [[14, '2週間'], [30, '1か月'], [90, '3か月']];
+
+/** 選んだ項目・期間の、日ごとの値（記録のある日だけ）。7日平均や目標も付ける */
+function trendPoints(metric, days, profile, minutes) {
+  const first = days[0];
+  const field = { weight: 'weightKg', bodyFat: 'bodyFatPercent', lean: 'leanMassKg' }[metric.id];
+  if (field) {
+    const all = series(field);
+    const avg = movingAverage(all);
+    return all
+      .map((p, i) => ({ day: p.day, value: p.value, avg: avg[i].value }))
+      .filter((p) => p.day >= first);
   }
-  const first = points[0].day;
-  const last = points[points.length - 1].day;
-  const span = Math.max(1, (new Date(last) - new Date(first)) / 86400000);
-  const x = (d) => pad.l + ((new Date(d) - new Date(first)) / 86400000 / span) * (W - pad.l - pad.r);
-  const y = (v) => pad.t + (1 - (v - min) / (max - min)) * (H - pad.t - pad.b);
-  const path = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.day).toFixed(1)},${y(p.value).toFixed(1)}`).join('');
-  const ticks = [min, (min + max) / 2, max];
-  return `
-    <svg viewBox="0 0 ${W} ${H}" class="chart">
-      ${ticks.map((t) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${pad.l - 4}" y="${y(t) + 3}" text-anchor="end" class="axis">${num(t, digits)}</text>`).join('')}
-      <text x="${pad.l}" y="${H - 4}" class="axis">${dayLabel(first)}</text>
-      <text x="${W - pad.r}" y="${H - 4}" text-anchor="end" class="axis">${dayLabel(last)}</text>
-      ${points.map((p) => `<circle cx="${x(p.day).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="2.2" class="pt"/>`).join('')}
-      ${avgLine ? `<path d="${path(avgLine)}" class="avg"/>` : `<path d="${path(points)}" class="line"/>`}
-    </svg>
-    ${avgLine ? `<p class="tiny muted">点：毎日の値　線：7日平均${unit ? `（${unit}）` : ''}</p>` : ''}`;
+  if (metric.id === 'steps' || metric.id === 'sleep') {
+    return days
+      .map((day) => {
+        const m = metricsOn(day);
+        const v = metric.id === 'steps' ? m.steps : m.sleepMinutes != null ? m.sleepMinutes / 60 : null;
+        if (v == null) return null;
+        const good = metric.id === 'steps' ? v >= profile.stepGoal : v >= 7;
+        return { day, value: v, color: good ? 'var(--good)' : '#9fc5ad', tone: good ? 'var(--good)' : '', target: metric.id === 'steps' ? profile.stepGoal : null };
+      })
+      .filter(Boolean);
+  }
+  return days
+    .map((day) => {
+      const e = evaluate(day, profile, minutes);
+      if (metric.id === 'score') return e.hasRecords ? { day, value: e.total, color: scoreColor(e.total), tone: scoreColor(e.total) } : null;
+      if (!foodsOn(day).length) return null;
+      if (metric.id === 'kcal') {
+        const target = e.targets ? e.targets.kcal : null;
+        const over = target && e.intake.kcal > target * 1.1;
+        return { day, value: e.intake.kcal, target, color: over ? 'var(--over)' : 'var(--good)', tone: over ? 'var(--over)' : '' };
+      }
+      const target = profile.proteinTargetG;
+      const reached = e.intake.protein >= target;
+      return { day, value: e.intake.protein, target, color: reached ? 'var(--protein)' : 'var(--protein-soft)', tone: reached ? 'var(--protein)' : '' };
+    })
+    .filter(Boolean);
 }
 
-function barChart(bars, { height = 120, targetKey = null } = {}) {
+const valueText = (metric, v) => `${num(v, metric.digits)}${metric.unit}`;
+const shortDay = (day) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}(${weekdayLabel(day)})`;
+
+/** 期間の全日を横に並べたグラフ。日ごとに透明な当たり判定を置き、タップでその日を選ぶ */
+function trendChart(metric, days, points, selected) {
   const W = 340;
-  const H = height;
-  const pad = { l: 8, r: 8, t: 8, b: 18 };
-  const max = Math.max(1, ...bars.map((b) => Math.max(b.value || 0, (targetKey && b[targetKey]) || 0))) * 1.1;
-  const bw = (W - pad.l - pad.r) / bars.length;
-  const y = (v) => pad.t + (1 - v / max) * (H - pad.t - pad.b);
+  const H = 190;
+  const pad = { l: 38, r: 8, t: 10, b: 22 };
+  const slot = (W - pad.l - pad.r) / days.length;
+  const index = Object.fromEntries(days.map((d, i) => [d, i]));
+  const cx = (day) => pad.l + (index[day] + 0.5) * slot;
+  const isLine = metric.kind === 'line';
+  const values = points.flatMap((p) => [p.value, p.avg, p.target].filter((v) => v != null));
+  let min = isLine ? Math.min(...values) : 0;
+  let max = Math.max(...values, isLine ? -Infinity : 1);
+  if (isLine) {
+    if (max - min < 1) {
+      min -= 0.5;
+      max += 0.5;
+    }
+    const margin = (max - min) * 0.08;
+    min -= margin;
+    max += margin;
+  } else max *= 1.1;
+  const y = (v) => pad.t + (1 - (v - min) / (max - min)) * (H - pad.t - pad.b);
+  // 目盛りはきりのいい数に（1・2・5 × 10のべき乗の刻み）
+  const raw = (max - min) / 3;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((k) => k * mag).find((v) => v >= raw);
+  const ticks = [];
+  for (let v = Math.ceil(min / step) * step; v <= max; v += step) if (v > min || !isLine) ticks.push(v);
+  const tickDigits = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+
+  let marks = '';
+  if (isLine) {
+    marks += points.map((p) => `<circle cx="${cx(p.day).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="${days.length > 40 ? 1.8 : 2.6}" class="pt"/>`).join('');
+    const avg = points.filter((p) => p.avg != null);
+    if (avg.length >= 2) marks += `<path d="${avg.map((p, i) => `${i ? 'L' : 'M'}${cx(p.day).toFixed(1)},${y(p.avg).toFixed(1)}`).join('')}" class="avg"/>`;
+  } else {
+    const bw = Math.max(slot * 0.66, 1.5);
+    marks += points
+      .map((p) => `<rect x="${(cx(p.day) - bw / 2).toFixed(1)}" y="${y(p.value).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(H - pad.b - y(p.value), 0).toFixed(1)}" rx="${Math.min(3, bw / 2).toFixed(1)}" fill="${p.color}" opacity="${selected && selected.day !== p.day ? 0.45 : 1}"/>`)
+      .join('');
+    const fixedTarget = metric.id === 'steps' || metric.id === 'protein';
+    if (fixedTarget && points.length) marks += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(points[0].target)}" y2="${y(points[0].target)}" class="target"/>`;
+    if (metric.id === 'kcal') marks += points.filter((p) => p.target).map((p) => `<line x1="${(cx(p.day) - slot / 2 + 1).toFixed(1)}" x2="${(cx(p.day) + slot / 2 - 1).toFixed(1)}" y1="${y(p.target)}" y2="${y(p.target)}" class="target"/>`).join('');
+  }
+  if (selected) {
+    marks += `<line x1="${cx(selected.day)}" x2="${cx(selected.day)}" y1="${pad.t}" y2="${H - pad.b}" class="sel-line"/>`;
+    marks += `<circle cx="${cx(selected.day)}" cy="${y(selected.value)}" r="4.5" class="sel-dot"/>`;
+  }
+  // 日付の目盛り：期間に合わせて間引く
+  const every = days.length <= 14 ? 2 : days.length <= 31 ? 7 : 14;
+  const labels = days
+    .map((d, i) => {
+      if ((days.length - 1 - i) % every !== 0) return '';
+      const last = i === days.length - 1;
+      return `<text x="${last ? W - pad.r : cx(d)}" y="${H - 6}" text-anchor="${last ? 'end' : 'middle'}" class="axis">${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}</text>`;
+    })
+    .join('');
+  const hits = days.map((d) => `<rect x="${(cx(d) - slot / 2).toFixed(1)}" y="0" width="${slot.toFixed(2)}" height="${H}" fill="transparent" data-act="trendSel" data-day="${d}"/>`).join('');
   return `
-    <svg viewBox="0 0 ${W} ${H}" class="chart">
-      ${bars
-        .map((b, i) => {
-          const x = pad.l + i * bw;
-          const v = b.value || 0;
-          return `
-          ${v ? `<rect x="${(x + bw * 0.18).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${(H - pad.b - y(v)).toFixed(1)}" rx="3" fill="${b.color}"/>` : ''}
-          ${targetKey && b[targetKey] ? `<line x1="${x + 2}" x2="${x + bw - 2}" y1="${y(b[targetKey])}" y2="${y(b[targetKey])}" class="target"/>` : ''}
-          ${i % 2 === bars.length % 2 || bars.length <= 7 ? `<text x="${x + bw / 2}" y="${H - 5}" text-anchor="middle" class="axis">${dayOfMonth(b.day)}</text>` : ''}`;
-        })
-        .join('')}
+    <svg viewBox="0 0 ${W} ${H}" class="chart trend">
+      ${ticks.map((t) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${pad.l - 4}" y="${y(t) + 3}" text-anchor="end" class="axis">${num(t, tickDigits)}</text>`).join('')}
+      ${labels}
+      ${marks}
+      ${hits}
     </svg>`;
+}
+
+function trendSection(profile, minutes) {
+  const tr = state.trend;
+  const metric = TREND_METRICS.find((m) => m.id === tr.metric) || TREND_METRICS[0];
+  const t = today();
+  const days = Array.from({ length: tr.range }, (_, i) => addDays(t, i - tr.range + 1));
+  const points = trendPoints(metric, days, profile, minutes);
+  // 記録のない日をタップしたときは、いちばん近い記録のある日を選ぶ
+  const selected = tr.sel
+    ? points.reduce((best, p) => (!best || Math.abs(daysBetween(p.day, tr.sel)) < Math.abs(daysBetween(best.day, tr.sel)) ? p : best), null)
+    : null;
+  const chips = TREND_METRICS.map((m) => `<button class="chip ${m.id === metric.id ? 'on' : ''}" data-act="trendMetric" data-v="${m.id}">${m.label}</button>`).join('');
+  const ranges = TREND_RANGES.map(([n, l]) => `<button class="${tr.range === n ? 'on' : ''}" data-act="trendRange" data-v="${n}">${l}</button>`).join('');
+  const head = `
+    <div class="chips scroll">${chips}</div>
+    <div class="seg three">${ranges}</div>`;
+  if (!points.length) {
+    const how = { weight: '記録タブの「体と活動」で体重を入れると', bodyFat: '体脂肪率を入れると', lean: '体重と体脂肪率を両方入れると', steps: '歩数を入れると', sleep: '睡眠を入れると' }[metric.id] || '食事や筋トレを記録すると';
+    return `${head}<div class="card empty small">この期間の記録がありません。${how}、ここにグラフと表が出ます。</div>`;
+  }
+
+  const hasAvg = metric.kind === 'line';
+  const hasTarget = metric.id === 'kcal' || metric.id === 'protein';
+  const selectedHead = selected
+    ? `<div class="sel-head">
+        <span class="sel-day">${shortDay(selected.day)}</span>
+        <b class="sel-value">${valueText(metric, selected.value)}</b>
+        ${hasAvg && selected.avg != null ? `<span class="tiny muted">7日平均 ${valueText(metric, selected.avg)}</span>` : ''}
+        ${hasTarget && selected.target ? `<span class="tiny muted">目標 ${valueText(metric, selected.target)}</span>` : ''}
+        <button class="sel-clear" data-act="trendSel" data-day="" aria-label="選択を解除">×</button>
+      </div>`
+    : '<div class="sel-head muted small">👆 グラフをタップすると、その日の数値が出ます</div>';
+
+  // まとめ
+  const vals = points.map((p) => p.value);
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  let rows = '';
+  if (hasAvg) {
+    const firstAvg = points.find((p) => p.avg != null);
+    const lastAvg = [...points].reverse().find((p) => p.avg != null);
+    const change = lastAvg.avg - firstAvg.avg;
+    rows = `
+      <div class="kv"><span>期間はじめの7日平均</span><b>${valueText(metric, firstAvg.avg)}</b></div>
+      <div class="kv"><span>直近の7日平均</span><b>${valueText(metric, lastAvg.avg)}</b></div>
+      <div class="kv"><span>変化</span><b>${signed(change, metric.digits)}${metric.unit}</b></div>`;
+  } else {
+    rows = `<div class="kv"><span>期間の平均</span><b>${valueText(metric, mean)}</b></div>`;
+    const goal = { steps: (p) => p.value >= profile.stepGoal, protein: (p) => p.value >= p.target, score: (p) => p.value >= 80, sleep: (p) => p.value >= 7 }[metric.id];
+    const goalLabel = { steps: '目標達成', protein: '目標達成', score: '80点以上', sleep: '7時間以上' }[metric.id];
+    if (goal) rows += `<div class="kv"><span>${goalLabel}の日</span><b>${points.filter(goal).length} / ${points.length}日</b></div>`;
+  }
+  const note = hasAvg ? '点は毎日の値、線は7日平均です。' : hasTarget || metric.id === 'steps' ? '点線は目標です。' : '';
+
+  // 日ごとの表（新しい日が上）
+  const list = [...points].reverse();
+  const shown = tr.all ? list : list.slice(0, 14);
+  const third = hasAvg ? '7日平均' : hasTarget ? '目標' : '';
+  const table = `
+    <div class="card">
+      <h3 class="table-title">日ごとの数値</h3>
+      <div class="dtable ${third ? '' : 'two'}">
+        <div class="drow dhead"><span>日付</span><span>${metric.label}</span>${third ? `<span>${third}</span>` : ''}</div>
+        ${shown
+          .map((p) => {
+            const extra = hasAvg ? (p.avg != null ? valueText(metric, p.avg) : '—') : hasTarget ? (p.target ? valueText(metric, p.target) : '—') : null;
+            const color = p.tone || '';
+            return `<button class="drow ${selected && p.day === selected.day ? 'on' : ''}" data-act="trendSel" data-day="${selected && p.day === selected.day ? '' : p.day}">
+              <span>${shortDay(p.day)}</span><b ${color ? `style="color:${color}"` : ''}>${valueText(metric, p.value)}</b>${extra != null ? `<span class="muted">${extra}</span>` : ''}
+            </button>`;
+          })
+          .join('')}
+      </div>
+      ${list.length > 14 ? `<button class="link small" data-act="trendAll">${tr.all ? '14日分だけ表示' : `すべて表示（${list.length}日分）`}</button>` : ''}
+      <p class="tiny muted">記録のある日だけ並べています。行をタップすると、グラフでその日を示します。</p>
+    </div>`;
+
+  return `
+    ${head}
+    <div class="card">
+      ${selectedHead}
+      ${trendChart(metric, days, points, selected)}
+    </div>
+    <div class="card">${rows}${note ? `<p class="tiny muted">${note}</p>` : ''}</div>
+    ${table}`;
 }
 
 export function trendsView() {
@@ -369,40 +525,11 @@ export function trendsView() {
       ${weeklyComment(withMeals.length, avgKcal, avgTarget, avgProtein, profile, workoutCount, wChange)}
     </div>`;
 
-  const days14 = Array.from({ length: 14 }, (_, i) => addDays(t, i - 13));
-  const evals14 = days14.map((d) => evaluate(d, profile, minutes));
-  const scoreBars = evals14.map((e) => ({ day: e.day, value: e.hasRecords ? e.total : 0, color: scoreColor(e.total) }));
-  const kcalBars = evals14.map((e) => ({
-    day: e.day,
-    value: foodsOn(e.day).length ? e.intake.kcal : 0,
-    target: e.targets ? e.targets.kcal : null,
-    color: e.targets && e.intake.kcal > e.targets.kcal * 1.1 ? 'var(--over)' : 'var(--good)',
-  }));
-  const proteinBars = evals14.map((e) => ({
-    day: e.day,
-    value: foodsOn(e.day).length ? e.intake.protein : 0,
-    target: profile.proteinTargetG,
-    color: e.intake.protein >= profile.proteinTargetG ? 'var(--protein)' : 'var(--protein-soft)',
-  }));
-
-  const since = addDays(t, -89);
-  const w90 = weights.filter((p) => p.day >= since);
-  const f90 = series('bodyFatPercent').filter((p) => p.day >= since);
-  const lean90 = series('leanMassKg').filter((p) => p.day >= since);
-
   return `
     <div class="day-title">振り返り</div>
     ${summary}
-    <div class="section-head"><h3>点数（14日）</h3></div>
-    <div class="card">${barChart(scoreBars)}</div>
-    <div class="section-head"><h3>カロリー（14日）</h3><span class="tiny muted">横線＝目標</span></div>
-    <div class="card">${barChart(kcalBars, { targetKey: 'target' })}</div>
-    <div class="section-head"><h3>たんぱく質（14日）</h3><span class="tiny muted">横線＝目標</span></div>
-    <div class="card">${barChart(proteinBars, { targetKey: 'target' })}</div>
-    <div class="section-head"><h3>体重（90日）</h3></div>
-    <div class="card">${lineChart(w90, { avgLine: movingAverage(w90).filter((p) => p.value != null), unit: 'kg' })}</div>
-    ${f90.length ? `<div class="section-head"><h3>体脂肪率（90日）</h3></div><div class="card">${lineChart(f90, { avgLine: movingAverage(f90), unit: '%' })}</div>` : ''}
-    ${lean90.length >= 2 ? `<div class="section-head"><h3>除脂肪体重（筋肉など）</h3></div><div class="card">${lineChart(lean90, { avgLine: movingAverage(lean90), unit: 'kg' })}<p class="tiny muted">体重が同じでも、ここが増えていれば体は引き締まっています。</p></div>` : ''}`;
+    <div class="section-head"><h3>グラフ</h3></div>
+    ${trendSection(profile, minutes)}`;
 }
 
 function weeklyComment(mealDays, avgKcal, avgTarget, avgProtein, profile, workouts, wChange) {

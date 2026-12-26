@@ -89,3 +89,5 @@ export function normalize(text) {
     .replace(/\s+/g, '');
 }
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+/** 何倍にしたかの表示。半分は「1/2」と書く（量の 0.5 と違い、割合として読みやすいため） */
+export const factorText = (v) => (Math.abs(v - 0.5) < 0.004 ? '1/2' : amount(v));

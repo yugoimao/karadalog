@@ -6,6 +6,8 @@ export const state = {
   day: today(),
   sheet: null, // 開いている下からのシート（なければ null）
   focusMetrics: false,
+  // 振り返りのグラフ：項目・期間（日数）・タップで選んだ日・表を全部出すか
+  trend: { metric: 'weight', range: 30, sel: null, all: false },
 };
 
 /** data-act="名前" を付けた要素を押したときの処理 */

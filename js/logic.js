@@ -1,6 +1,6 @@
 // 計算まわり。iPhone版（BodyMath / DayTargets / DayEvaluation / AdviceGenerator）と同じ考え方。
 import { db } from './store.js';
-import { addDays, daysBetween, weekStart, sumN, int, clamp01, amount as amountText, scaleN, num } from './util.js';
+import { addDays, daysBetween, weekStart, sumN, int, clamp01, amount as amountText, factorText, scaleN, num } from './util.js';
 import { MEALS, mealLabel, partLabel } from './presets.js';
 
 // ---------------------------------------------------------------- 体の計算
@@ -352,7 +352,7 @@ export function groupDraft(name, items) {
 export function scaleDraft(d, factor) {
   if (factor === 1) return d;
   const out = { ...d, servings: (d.servings ?? 1) * factor, n: scaleN(d.n, factor) };
-  if (factor < 1 || Math.round(factor) !== factor) out.name = `${d.name}（×${amountText(factor)}）`;
+  if (factor < 1 || Math.round(factor) !== factor) out.name = `${d.name}（×${factorText(factor)}）`;
   return out;
 }
 export const componentsText = (components) => (components && components.length ? components.map((c) => c.name).join('・') : null);

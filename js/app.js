@@ -87,6 +87,22 @@ actions.tab = (el) => {
   render();
   window.scrollTo(0, 0);
 };
+actions.trendMetric = (el) => {
+  Object.assign(state.trend, { metric: el.dataset.v, sel: null, all: false });
+  render();
+};
+actions.trendRange = (el) => {
+  Object.assign(state.trend, { range: Number(el.dataset.v), sel: null, all: false });
+  render();
+};
+actions.trendSel = (el) => {
+  state.trend.sel = el.dataset.day || null;
+  render();
+};
+actions.trendAll = () => {
+  state.trend.all = !state.trend.all;
+  render();
+};
 actions.pickDay = (el) => {
   state.day = el.dataset.day;
   render();
@@ -96,7 +112,8 @@ actions.shiftWeek = (el) => {
   state.day = next > today() ? today() : next;
   render();
 };
-actions.closeSheet = () => closeSheet();
+// まとめる画面は、入れた中身を失わないよう確認してから閉じる
+actions.closeSheet = () => (state.sheet && state.sheet.type === 'group' ? actions.groupCancel() : closeSheet());
 actions.addFood = (el) => openAddFood(el.dataset.meal);
 actions.quickAdd = () => openAddFood(state.day === today() ? mealForNow() : 'lunch', 'quick');
 actions.goMetrics = (el) => {

@@ -2,7 +2,7 @@
 import { db, save, addFood, foodsOn, foodDraft, removeFood } from './store.js';
 import { CATALOG, CATEGORIES } from './catalog.js';
 import { HAND_PORTIONS, QUICK_PRESETS, QUICK_RATIO, MEALS, mealLabel, BODY_PARTS, EXERCISES, EXERCISE_KINDS, partLabel, SOURCE_LABELS } from './presets.js';
-import { esc, int, num, normalize, uid, sumN, scaleN, today, amount as amountText } from './util.js';
+import { esc, int, num, normalize, uid, sumN, scaleN, today, amount as amountText, factorText } from './util.js';
 import { allUnits, unitStep, unitText, catalogDraft, catalogNutrition, groupDraft, scaleDraft, componentsText, GRAM } from './logic.js';
 import { state, actions, inputs, render, toast, openSheet, closeSheet, sheetFrame, stepper, stepAmount, splitButtons, pfcLine } from './core.js';
 
@@ -24,6 +24,8 @@ export function renderSheet() {
   switch (s.type) {
     case 'addFood':
       return addFoodSheet(s);
+    case 'group':
+      return groupSheet(s);
     case 'item':
       return itemSheet(s);
     case 'workout':
@@ -40,19 +42,30 @@ export function renderSheet() {
 export function openAddFood(meal, mode) {
   openSheet({
     type: 'addFood', day: state.day, meal,
+    ...pickerState(),
     mode: mode || db.settings.addMode || 'catalog',
-    basket: null, groupName: 'お弁当', groupSave: false,
-    query: '', cat: 'all', picked: null,
-    quick: { name: '', kcal: '', protein: '', fat: '', carbs: '', base: null, size: 1 },
-    hand: {}, myPicked: null, added: 0,
+    added: 0,
   });
 }
 
-/** 1品を追加する。まとめている途中なら、かごに入れる */
+/** 入力方法ごとの選択状態（食事への追加と、まとめる中身の追加で共通） */
+function pickerState() {
+  return {
+    mode: db.settings.addMode || 'catalog',
+    query: '', cat: 'all', picked: null,
+    quick: { name: '', kcal: '', protein: '', fat: '', carbs: '', base: null, size: 1 },
+    hand: {}, myPicked: null,
+  };
+}
+
+/** 追加ボタンの文言 */
+const addLabel = (s) => (s.type === 'group' ? '中身に入れる' : '追加する');
+
+/** 1品を追加する。まとめる画面で中身を入れているときは、中身に入れる */
 function addDraft(s, draft) {
-  if (s.basket) {
-    s.basket.push(draft);
-    toast(`かごに入れました：${draft.name}`);
+  if (s.type === 'group') {
+    s.items.push({ d: draft, f: 1 });
+    toast(`中身に入れました：${draft.name}`);
   } else {
     addFood(s.day, s.meal, draft);
     save();
@@ -64,32 +77,12 @@ function addDraft(s, draft) {
 function addFoodSheet(s) {
   const mealChips = MEALS.map((m) => `<button class="chip ${s.meal === m.id ? 'on' : ''}" data-act="sheetMeal" data-v="${m.id}">${m.label}</button>`).join('');
   const current = foodsOn(s.day).filter((f) => f.meal === s.meal);
-  const modeTabs = MODES.map(([id, label]) => `<button class="${s.mode === id ? 'on' : ''}" data-act="sheetMode" data-v="${id}">${label}</button>`).join('');
-
-  let body;
-  if (s.mode === 'catalog') body = s.picked ? catalogAmount(s) : catalogList(s);
-  else if (s.mode === 'quick') body = quickForm(s);
-  else if (s.mode === 'hand') body = handForm(s);
-  else body = s.myPicked ? myFoodAmount(s) : myFoodList(s);
-
-  const basket = s.basket
-    ? `
-    <div class="basket">
-      <div class="basket-head"><b>🍱 まとめて1品にする</b><button class="link small" data-act="basketCancel">やめる</button></div>
-      <label class="field"><span>名前</span><input type="text" data-input="groupName" value="${esc(s.groupName)}" placeholder="お弁当"></label>
-      <div class="basket-items">${
-        s.basket.length
-          ? s.basket.map((d, i) => `<span class="bchip">${esc(d.name)} <button data-act="basketRemove" data-i="${i}" aria-label="外す">×</button></span>`).join('')
-          : '<span class="muted small">下から中身を選んでください（ご飯、唐揚げ、サラダ…）</span>'
-      }</div>
-      ${current.length && !s.basketPulled ? `<button class="link small" data-act="basketPull">この${mealLabel(s.meal)}に入っている${current.length}品もまとめる</button>` : ''}
-      <div class="basket-foot">
-        <span class="small">合計 <b>${int(sumN(s.basket.map((d) => d.n)).kcal)}</b>kcal・${pfcLine(sumN(s.basket.map((d) => d.n)))}</span>
-        <label class="check"><input type="checkbox" data-input="groupSave" ${s.groupSave ? 'checked' : ''}> マイ食品にも</label>
-        <button class="btn primary small" data-act="basketFinish" ${s.basket.length ? '' : 'disabled'}>1品で追加</button>
-      </div>
-    </div>`
-    : `<button class="link small group-start" data-act="basketStart">🍱 まとめて1品にする（お弁当など）</button>`;
+  const groupStart = `
+    <button class="group-start" data-act="groupOpen">
+      <span class="group-start-icon">🍱</span>
+      <span class="row-main"><b>お弁当・定食を1品にまとめて入れる</b><span class="sub">ご飯・おかずなどを入れて、名前を付けて1品に</span></span>
+      <span class="chev">›</span>
+    </button>`;
 
   const status = current.length ? `<div class="tiny muted">この${mealLabel(s.meal)}：${current.length}品・${int(sumN(current).kcal)}kcal</div>` : '';
   return sheetFrame(
@@ -97,11 +90,21 @@ function addFoodSheet(s) {
     `
     <div class="chips">${mealChips}</div>
     ${status}
-    ${basket}
-    <div class="seg four mode">${modeTabs}</div>
-    <div id="modeBody">${body}</div>`,
+    ${groupStart}
+    ${pickerBody(s)}`,
     { right: `<button class="link" data-act="closeSheet">${s.added ? '完了' : '閉じる'}</button>` },
   );
+}
+
+/** 入力方法のタブと、その中身 */
+function pickerBody(s) {
+  const modeTabs = MODES.map(([id, label]) => `<button class="${s.mode === id ? 'on' : ''}" data-act="sheetMode" data-v="${id}">${label}</button>`).join('');
+  let body;
+  if (s.mode === 'catalog') body = s.picked ? catalogAmount(s) : catalogList(s);
+  else if (s.mode === 'quick') body = quickForm(s);
+  else if (s.mode === 'hand') body = handForm(s);
+  else body = s.myPicked ? myFoodAmount(s) : myFoodList(s);
+  return `<div class="seg four mode">${modeTabs}</div><div id="modeBody">${body}</div>`;
 }
 
 actions.sheetMeal = (el) => {
@@ -118,61 +121,247 @@ actions.sheetMode = (el) => {
   render();
 };
 
-// ---- まとめ（かご） ----
-actions.basketStart = () => {
-  state.sheet.basket = [];
-  render();
-};
-actions.basketRemove = (el) => {
-  state.sheet.basket.splice(Number(el.dataset.i), 1);
-  render();
-};
-actions.basketPull = () => {
-  const s = state.sheet;
-  const current = foodsOn(s.day).filter((f) => f.meal === s.meal);
-  for (const f of current) {
-    s.basket.push(foodDraft(f));
-    removeFood(f.id);
+// ================================================================ まとめて1品にする（お弁当・定食など）
+
+const GROUP_NAMES = ['お弁当', '定食', 'セット', '手作りごはん'];
+const GROUP_FACTORS = [[1 / 4, '×1/4'], [1 / 3, '×1/3'], [1 / 2, '×1/2'], [2 / 3, '×2/3'], [1, '×1'], [1.5, '×1.5'], [2, '×2'], [3, '×3']];
+
+/** まとめる画面を開く。editId があればその1品の中身を直す。returnTo は閉じたあと戻るシート */
+function openGroup({ day, meal, editId = null, selectAll = false, returnTo = null }) {
+  const edit = editId ? db.foods.find((f) => f.id === editId) : null;
+  const others = foodsOn(day).filter((f) => f.meal === meal && f.id !== editId);
+  openSheet({
+    type: 'group', day, meal, editId, returnTo,
+    name: edit ? edit.name : '',
+    items: edit ? (edit.components || []).map((c) => restoreItem(c, edit.servings ?? 1)) : [],
+    selected: selectAll ? others.map((f) => f.id) : [],
+    saveMy: false, view: 'main', amountIdx: null,
+    ...pickerState(),
+  });
+}
+
+/** 保存済みの中身から作り直す。名前の「（×1/2）」は倍率に戻し、何度直しても重ならないようにする */
+function restoreItem(c, servings) {
+  const m = c.name.match(/（×([^（）]+)）$/);
+  const f = m ? parseFactor(m[1]) : null;
+  if (f && f > 0) {
+    return { d: { ...c, name: c.name.slice(0, m.index), servings: (c.servings ?? 1) / f, n: scaleN(c.n, 1 / f) }, f: f * servings };
   }
-  s.basketPulled = true;
-  save();
-  render();
-};
-actions.basketCancel = () => {
-  const s = state.sheet;
-  if (s.basket.length) {
-    const keep = confirm(`かごの${s.basket.length}品をどうしますか？\n\nOK：ばらばらのまま追加する\nキャンセル：捨てる`);
-    if (keep) {
-      for (const d of s.basket) addFood(s.day, s.meal, d);
-      save();
-      s.added++;
+  return { d: c, f: servings };
+}
+function parseFactor(text) {
+  let total = 0;
+  for (const part of text.split('と')) {
+    if (part.includes('/')) {
+      const [a, b] = part.split('/').map(Number);
+      if (!b) return null;
+      total += a / b;
+    } else {
+      const v = Number(part);
+      if (Number.isNaN(v)) return null;
+      total += v;
     }
   }
-  s.basket = null;
+  return total;
+}
+
+const groupOthers = (s) => foodsOn(s.day).filter((f) => f.meal === s.meal && f.id !== s.editId);
+const groupChosen = (s) => groupOthers(s).filter((f) => s.selected.includes(f.id));
+const groupDrafts = (s) => [...groupChosen(s).map(foodDraft), ...s.items.map((i) => scaleDraft(i.d, i.f))];
+const groupName = (s) => (s.name || '').trim() || 'お弁当';
+const groupDirty = (s) => !!s.editId || s.items.length > 0 || s.selected.length > 0 || (s.name || '').trim() !== '';
+
+function groupSheet(s) {
+  if (s.view === 'add') {
+    const total = sumN(groupDrafts(s).map((d) => d.n));
+    return sheetFrame(
+      '中身を入れる',
+      `<div class="group-status small"><span>選んだ品が、まとめる中身に入ります</span><b>中身 ${groupDrafts(s).length}品・${int(total.kcal)}kcal</b></div>
+      ${pickerBody(s)}`,
+      { right: '<button class="link strong" data-act="groupBack">入れ終わった</button>' },
+    );
+  }
+  if (s.view === 'amount') {
+    const item = s.items[s.amountIdx];
+    const n = scaleN(item.d.n, item.f);
+    return sheetFrame(
+      item.d.name,
+      `<p class="small muted">入れたときの量を1として、何倍にするかを選びます。</p>
+      <div class="factor-grid">${GROUP_FACTORS.map(([v, l]) => `<button class="chip ${Math.abs(v - item.f) < 0.001 ? 'on' : ''}" data-act="groupFactor" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="preview"><div class="preview-kcal"><b>${int(n.kcal)}</b>kcal</div><div class="pfc"><span class="p">P ${num(n.protein, 1)}g</span><span class="f">F ${num(n.fat, 1)}g</span><span class="c">C ${num(n.carbs, 1)}g</span></div></div>
+      <div class="btns col">
+        <button class="btn primary wide" data-act="groupBack">決定</button>
+        <button class="btn danger" data-act="groupRemove" data-i="${s.amountIdx}">この品を外す</button>
+      </div>`,
+      { back: 'groupBack', right: '<span></span>' },
+    );
+  }
+
+  const others = groupOthers(s);
+  const drafts = groupDrafts(s);
+  const total = sumN(drafts.map((d) => d.n));
+  const itemRows = s.items
+    .map((it, i) => {
+      const n = scaleN(it.d.n, it.f);
+      return `
+      <div class="row group-item">
+        <button class="row-main as-button" data-act="groupAmount" data-i="${i}">
+          ${esc(it.d.name)}${Math.abs(it.f - 1) > 0.001 ? ` <b class="factor">×${factorText(it.f)}</b>` : ''}
+          <span class="sub">${pfcLine(n)}g</span>
+        </button>
+        <span class="kcal">${int(n.kcal)}kcal</span>
+        <button class="remove" data-act="groupRemove" data-i="${i}" aria-label="外す">×</button>
+      </div>`;
+    })
+    .join('');
+  const allOn = others.length && others.every((f) => s.selected.includes(f.id));
+  const existing = others.length
+    ? `
+    <div class="section-head"><h3>${mealLabel(s.meal)}にもう入っている品</h3><button class="link small" data-act="groupSelectAll">${allOn ? '選ぶのをやめる' : '全部選ぶ'}</button></div>
+    <div class="card list">${others
+      .map((f) => {
+        const on = s.selected.includes(f.id);
+        return `
+        <button class="row check-row ${on ? 'on' : ''}" data-act="groupToggle" data-id="${f.id}">
+          <span class="checkmark">${on ? '✓' : ''}</span>
+          <span class="row-main">${f.source === 'group' ? '🍱 ' : ''}${esc(f.name)}<span class="sub">${pfcLine(f)}g</span></span>
+          <span class="kcal">${int(f.kcal)}kcal</span>
+        </button>`;
+      })
+      .join('')}</div>
+    <p class="tiny muted">チェックした品も一緒に1品にまとめます。チェックしない品は、今のまま別々に残ります。</p>`
+    : '';
+
+  return sheetFrame(
+    s.editId ? '中身を直す' : 'まとめて1品にする',
+    `
+    <div class="section-head"><h3>1. 名前</h3></div>
+    <div class="card">
+      <input type="text" class="group-name" data-input="groupName" value="${esc(s.name)}" placeholder="例：お弁当、生姜焼き定食">
+      <div class="chips">${GROUP_NAMES.map((n) => `<button class="chip ${s.name === n ? 'on' : ''}" data-act="groupNamePick" data-v="${n}">${n}</button>`).join('')}</div>
+      <p class="tiny muted">空のままなら「お弁当」になります。</p>
+    </div>
+    <div class="section-head"><h3>2. 中身</h3></div>
+    <div class="card list">
+      ${itemRows}
+      <button class="row add-row" data-act="groupAdd">＋ ${s.items.length ? '中身をもっと入れる' : '中身を入れる（食品・ざっくり・手のひら など）'}</button>
+    </div>
+    <p class="tiny muted">${s.items.length ? '品をタップすると量（1/2・2倍など）を変えられます。×で外せます。' : others.length ? '新しく入れるか、下の「もう入っている品」から選びます。' : 'ご飯・おかず・サラダなどを1つずつ入れます。'}</p>
+    ${existing}
+    <div class="group-foot">
+      <div class="group-total"><span class="muted">${drafts.length}品</span> <b>${int(total.kcal)}kcal</b><span class="muted small">${pfcLine(total)}g</span></div>
+      ${s.editId ? '' : `<label class="check"><input type="checkbox" data-input="groupSaveMy" ${s.saveMy ? 'checked' : ''}> マイ食品にも保存（次から選ぶだけで入れられます）</label>`}
+      <button class="btn primary wide" data-act="groupFinish" ${drafts.length ? '' : 'disabled'}><span id="groupFinishLabel">${s.editId ? 'この内容で保存' : `「${esc(groupName(s))}」として追加`}</span></button>
+    </div>`,
+    { right: '<button class="link" data-act="groupCancel">やめる</button>' },
+  );
+}
+
+/** まとめる画面を閉じて、元のシート（食事の追加）か記録画面に戻る */
+function leaveGroup(s, added) {
+  if (s.returnTo) {
+    state.sheet = s.returnTo;
+    if (added) state.sheet.added++;
+    render();
+  } else closeSheet();
+}
+
+actions.groupOpen = () => {
+  const s = state.sheet;
+  openGroup({ day: s.day, meal: s.meal, returnTo: s });
+};
+actions.groupEdit = () => {
+  const f = currentItem();
+  openGroup({ day: f.day, meal: f.meal, editId: f.id });
+};
+/** 記録画面の「まとめる」：この食事の品を最初から全部選んでおく */
+actions.groupMeal = (el) => openGroup({ day: state.day, meal: el.dataset.meal, selectAll: true });
+
+inputs.groupName = (el) => {
+  const s = state.sheet;
+  s.name = el.value;
+  const label = document.getElementById('groupFinishLabel');
+  if (label && !s.editId) label.textContent = `「${groupName(s)}」として追加`;
+};
+inputs.groupSaveMy = (el) => {
+  state.sheet.saveMy = el.checked;
+};
+actions.groupNamePick = (el) => {
+  state.sheet.name = el.dataset.v;
   render();
 };
-inputs.groupName = (el) => {
-  state.sheet.groupName = el.value;
-};
-inputs.groupSave = (el) => {
-  state.sheet.groupSave = el.checked;
-};
-actions.basketFinish = () => {
+actions.groupAdd = () => {
   const s = state.sheet;
-  const name = (s.groupName || '').trim() || 'お弁当';
-  const draft = groupDraft(name, s.basket);
-  addFood(s.day, s.meal, draft);
-  if (s.groupSave) {
-    db.myFoods.push({
-      id: uid(), name, servingLabel: `1食分（${draft.components.length}品）`,
-      ...draft.n, components: draft.components, lastUsedAt: Date.now(),
-    });
+  Object.assign(s, pickerState(), { view: 'add' });
+  render();
+  document.querySelector('.sheet-body').scrollTop = 0;
+};
+actions.groupBack = () => {
+  state.sheet.view = 'main';
+  state.sheet.amountIdx = null;
+  render();
+};
+actions.groupAmount = (el) => {
+  Object.assign(state.sheet, { view: 'amount', amountIdx: Number(el.dataset.i) });
+  render();
+};
+actions.groupFactor = (el) => {
+  const s = state.sheet;
+  s.items[s.amountIdx].f = Number(el.dataset.v);
+  render();
+};
+actions.groupRemove = (el) => {
+  const s = state.sheet;
+  s.items.splice(Number(el.dataset.i), 1);
+  Object.assign(s, { view: 'main', amountIdx: null });
+  render();
+};
+actions.groupToggle = (el) => {
+  const s = state.sheet;
+  const id = el.dataset.id;
+  s.selected = s.selected.includes(id) ? s.selected.filter((x) => x !== id) : [...s.selected, id];
+  render();
+};
+actions.groupSelectAll = () => {
+  const s = state.sheet;
+  const others = groupOthers(s);
+  const allOn = others.every((f) => s.selected.includes(f.id));
+  s.selected = allOn ? [] : others.map((f) => f.id);
+  render();
+};
+actions.groupCancel = () => {
+  const s = state.sheet;
+  if (s.view !== 'main') return actions.groupBack();
+  if (groupDirty(s)) {
+    if (!confirm(s.editId ? '直した内容を捨てて閉じますか？' : 'まとめるのをやめますか？')) return;
+    if (!s.editId && s.items.length && confirm(`入れた${s.items.length}品を、ばらばらのまま${mealLabel(s.meal)}に追加しますか？\n\nOK：追加する\nキャンセル：捨てる`)) {
+      for (const it of s.items) addFood(s.day, s.meal, scaleDraft(it.d, it.f));
+      save();
+      toast(`${s.items.length}品を追加しました`);
+      return leaveGroup(s, true);
+    }
+  }
+  leaveGroup(s, false);
+};
+actions.groupFinish = () => {
+  const s = state.sheet;
+  const drafts = groupDrafts(s);
+  if (!drafts.length) return;
+  const name = groupName(s);
+  const draft = groupDraft(name, drafts);
+  for (const f of groupChosen(s)) removeFood(f.id);
+  const edit = s.editId ? db.foods.find((f) => f.id === s.editId) : null;
+  if (edit) {
+    Object.assign(edit, { name, servings: 1, kcal: draft.n.kcal, protein: draft.n.protein, fat: draft.n.fat, carbs: draft.n.carbs, source: 'group', components: draft.components });
+  } else {
+    addFood(s.day, s.meal, draft);
+    if (s.saveMy) {
+      db.myFoods.push({ id: uid(), name, servingLabel: `1食分（${draft.components.length}品）`, ...draft.n, components: draft.components, lastUsedAt: Date.now() });
+    }
   }
   save();
-  s.basket = null;
-  s.added++;
-  toast(`「${name}」を追加しました`);
-  render();
+  toast(edit ? `「${name}」を直しました` : `「${name}」を追加しました`);
+  leaveGroup(s, !edit);
 };
 
 // ---- 食品リスト ----
@@ -302,7 +491,7 @@ function catalogAmount(s) {
     </div>
     ${split ? `<div class="tiny muted">作った料理を分けたときなどに：</div>${splitButtons('foodSplit', s.picked.amount)}` : ''}
     <div id="catalogPreview">${catalogPreview(s)}</div>
-    <button class="btn primary wide" data-act="addPicked">${s.basket ? 'かごに入れる' : '追加する'}</button>`;
+    <button class="btn primary wide" data-act="addPicked">${addLabel(s)}</button>`;
 }
 
 actions.unpickFood = () => {
@@ -365,7 +554,7 @@ function quickForm(s) {
       <label class="field"><span>炭水化物 C</span><span class="input-unit"><input type="number" inputmode="decimal" data-input="quick" data-key="carbs" value="${q.carbs}" placeholder="空なら推定"><i>g</i></span></label>
     </div>
     <div id="quickPreview">${quickPreview(s)}</div>
-    <button class="btn primary wide" data-act="quickAdd2">${s.basket ? 'かごに入れる' : '追加する'}</button>`;
+    <button class="btn primary wide" data-act="quickAdd2">${addLabel(s)}</button>`;
 }
 
 function quickDraft(s) {
@@ -456,7 +645,7 @@ function handForm(s) {
       </div>`,
     ).join('')}</div>
     <div class="preview"><div class="preview-kcal"><b>${int(total.kcal)}</b>kcal</div><div class="pfc"><span class="p">P ${int(total.protein)}g</span><span class="f">F ${int(total.fat)}g</span><span class="c">C ${int(total.carbs)}g</span></div></div>
-    <button class="btn primary wide" data-act="handAdd" ${count ? '' : 'disabled'}>${count ? `${count}品を${s.basket ? 'かごに入れる' : '追加する'}` : '量を選んでください'}</button>`;
+    <button class="btn primary wide" data-act="handAdd" ${count ? '' : 'disabled'}>${count ? `${count}品を${addLabel(s)}` : '量を選んでください'}</button>`;
 }
 actions.handStep = (el) => {
   const s = state.sheet;
@@ -513,7 +702,7 @@ function myFoodAmount(s) {
     </div>
     ${splitButtons('mySplit', s.myPicked.servings)}
     <div class="preview"><div class="preview-kcal"><b>${int(n.kcal)}</b>kcal</div><div class="pfc"><span class="p">P ${num(n.protein, 1)}g</span><span class="f">F ${num(n.fat, 1)}g</span><span class="c">C ${num(n.carbs, 1)}g</span></div></div>
-    <button class="btn primary wide" data-act="addMyFood">${s.basket ? 'かごに入れる' : '追加する'}</button>`;
+    <button class="btn primary wide" data-act="addMyFood">${addLabel(s)}</button>`;
 }
 
 actions.pickMyFood = (el) => {
@@ -564,7 +753,7 @@ function myFoodForm(s) {
 }
 
 actions.newMyFood = () => {
-  const prev = state.sheet && state.sheet.type === 'addFood' ? state.sheet : null;
+  const prev = state.sheet && (state.sheet.type === 'addFood' || state.sheet.type === 'group') ? state.sheet : null;
   openSheet({ type: 'myFoodForm', returnTo: prev, form: { name: '', servingLabel: '1食分', kcal: '', protein: '', fat: '', carbs: '' } });
 };
 actions.myFoodFormBack = () => {
@@ -613,7 +802,7 @@ function itemSheet(s) {
     <div class="tiny muted">別の食事に移す</div>
     <div class="chips">${MEALS.map((m) => `<button class="chip ${m.id === f.meal ? 'on' : ''}" data-act="moveItem" data-v="${m.id}">${m.label}</button>`).join('')}</div>
     <div class="btns col">
-      ${f.components ? '<button class="btn" data-act="ungroupItem">ばらして1品ずつに戻す</button>' : ''}
+      ${f.components ? '<button class="btn primary" data-act="groupEdit">中身を直す（量を変える・足す・外す）</button><button class="btn" data-act="ungroupItem">ばらして1品ずつに戻す</button>' : ''}
       <button class="btn" data-act="itemToMyFood">マイ食品に登録する</button>
       <button class="btn" data-act="copyItemToday">${state.day === today() ? 'もう1つ追加' : '今日の食事にも追加'}</button>
       <button class="btn danger" data-act="deleteItem">削除する</button>
@@ -672,21 +861,6 @@ actions.deleteItem = () => {
   save();
   toast('削除しました');
   closeSheet();
-};
-
-/** 食事の中の全部を1品にまとめる */
-actions.groupMeal = (el) => {
-  const meal = el.dataset.meal;
-  const items = foodsOn(state.day).filter((f) => f.meal === meal);
-  if (items.length < 2) return;
-  const name = prompt(`${mealLabel(meal)}の${items.length}品を1品にまとめます。名前は？`, 'お弁当');
-  if (name == null) return;
-  const draft = groupDraft(name.trim() || 'お弁当', items.map(foodDraft));
-  for (const f of items) removeFood(f.id);
-  addFood(state.day, meal, draft);
-  save();
-  toast('1品にまとめました');
-  render();
 };
 
 // ================================================================ 筋トレ
