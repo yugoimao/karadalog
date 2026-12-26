@@ -1,5 +1,5 @@
 // オフラインでも開けるようにする。ネットにつながっていれば常に最新を取り、つながらなければ保存しておいたものを使う。
-const CACHE = 'karadalog-v3';
+const CACHE = 'karadalog-v4';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/core.js', 'js/views.js', 'js/sheets.js', 'js/logic.js', 'js/store.js', 'js/util.js', 'js/presets.js', 'js/catalog.js',
